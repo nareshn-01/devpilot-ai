@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -63,6 +64,81 @@ def extract_maven_test_summary(output: str):
     }
 
 
+
+def validate_python_change(worktree: Path, target_file: Path):
+    """Validate Python syntax and run discovered unittest tests."""
+    try:
+        source = target_file.read_text(encoding="utf-8")
+        compile(source, str(target_file), "exec")
+    except (SyntaxError, UnicodeError) as exc:
+        return {
+            "status": "FAILED",
+            "message": f"Python syntax validation failed: {exc}",
+            "worktree_path": str(worktree),
+            "validation_report": {
+                "syntax_status": "FAILED",
+                "tests_status": "NOT_RUN"
+            }
+        }
+
+    excluded = {".git", ".venv", "venv", "__pycache__"}
+    test_files = [
+        item for item in worktree.rglob("test*.py")
+        if not any(part in excluded for part in item.parts)
+    ]
+
+    if not test_files:
+        return {
+            "status": "PASSED",
+            "message": "Python syntax validation passed. No unittest files found; tests were not run.",
+            "exit_code": 0,
+            "worktree_path": str(worktree),
+            "validation_report": {
+                "syntax_status": "PASSED",
+                "tests_status": "NOT_RUN",
+                "tests_discovered": 0
+            }
+        }
+
+    try:
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "unittest", "discover",
+                "-s", str(worktree), "-p", "test*.py"
+            ],
+            cwd=str(worktree),
+            capture_output=True,
+            text=True,
+            timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "FAILED",
+            "message": "Python unittest validation timed out after 300 seconds.",
+            "worktree_path": str(worktree),
+            "validation_report": {
+                "syntax_status": "PASSED",
+                "tests_status": "FAILED"
+            }
+        }
+
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    passed = result.returncode == 0
+
+    return {
+        "status": "PASSED" if passed else "FAILED",
+        "message": "Python validation completed." if passed else "Python unittest validation failed.",
+        "exit_code": result.returncode,
+        "worktree_path": str(worktree),
+        "validation_report": {
+            "syntax_status": "PASSED",
+            "tests_status": "PASSED" if passed else "FAILED",
+            "tests_discovered": len(test_files)
+        },
+        "output": output[-12000:]
+    }
+
+
 def validate_proposed_change(
         repository_name: str,
         file_path: str,
@@ -111,6 +187,10 @@ def validate_proposed_change(
                 "status": "FAILED",
                 "message": "File content changed unexpectedly. Validation stopped."
             }
+
+        # Route Python files to Python validation; keep Maven validation unchanged.
+        if target_file.suffix.lower() == ".py":
+            return validate_python_change(worktree, target_file)
 
         # Detect the Maven module containing the changed file
         project_dir, wrapper = find_maven_module(worktree, target_file)

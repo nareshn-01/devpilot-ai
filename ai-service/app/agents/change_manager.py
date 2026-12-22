@@ -613,6 +613,20 @@ def approve_change(change_id):
 
     try:
         # Stage only the approved file
+        # Reject pre-existing staged changes to prevent unrelated commits.
+        staged_before = [
+            item.a_path
+            for item in repo.index.diff("HEAD")
+        ]
+
+        if staged_before:
+            return {
+                "status": "FAILED",
+                "error": "Unrelated staged changes exist. Unstage or commit them before approval.",
+                "staged_files": staged_before
+            }
+
+        # Stage only the approved file.
         relative_file_path = target_file.relative_to(
             worktree_dir
         ).as_posix()
@@ -624,10 +638,11 @@ def approve_change(change_id):
             for item in repo.index.diff("HEAD")
         ]
 
-        if relative_file_path not in staged_files:
+        if set(staged_files) != {relative_file_path}:
             return {
                 "status": "FAILED",
-                "error": "No approved file changes available to commit"
+                "error": "Staged files do not match the approved file.",
+                "staged_files": staged_files
             }
 
         # Commit approved change
