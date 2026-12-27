@@ -349,3 +349,220 @@ def test_integration_validation_rejects_unapproved_change(
     assert result["status"] == "BLOCKED"
     assert "Only approved changes" in result["error"]
     assert validator_called is False
+
+
+def setup_promotion_endpoint(monkeypatch):
+    """Prepare an approved, merged and validated change for promotion tests."""
+
+    change_id = "promotion-test-change"
+
+    change = {
+        "status": "APPROVED",
+        "safety_status": "PASSED",
+        "validation_status": "PASSED",
+        "merge_status": "MERGED",
+        "integration_validation_status": "PASSED",
+        "integration_validated_merge_commit": "c" * 40,
+        "repository_name": "test-repo",
+        "merge_result": {
+            "target_branch": "main",
+            "integration_branch": "devpilot/integration",
+            "target_commit": "a" * 40,
+            "source_commit": "b" * 40,
+            "merge_commit": "c" * 40
+        }
+    }
+
+    monkeypatch.setattr(
+        main,
+        "get_proposed_change",
+        lambda requested_id: change if requested_id == change_id else None
+    )
+
+    promotion_result = {
+        "status": "PROMOTED",
+        "promoted_commit": "c" * 40,
+        "integration_branch": "devpilot/integration",
+        "target_branch": "main"
+    }
+
+    return change, change_id, promotion_result
+
+
+def test_promotion_successfully_promotes_and_records(
+        monkeypatch
+):
+    change, change_id, promotion_result = setup_promotion_endpoint(
+        monkeypatch
+    )
+
+    promotion_arguments = {}
+
+    def fake_promote(**kwargs):
+        promotion_arguments.update(kwargs)
+        return promotion_result
+
+    monkeypatch.setattr(
+        main,
+        "promote_integration_branch",
+        fake_promote
+    )
+
+    monkeypatch.setattr(
+        main,
+        "record_promotion_result",
+        lambda change_id, promotion_result: {
+            "promotion_status": "PROMOTED",
+            "promoted_commit": promotion_result["promoted_commit"]
+        }
+    )
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "PROMOTED"
+    assert result["promoted_commit"] == "c" * 40
+    assert promotion_arguments["repository_name"] == "test-repo"
+    assert promotion_arguments["target_branch"] == "main"
+    assert promotion_arguments["expected_merge_commit"] == "c" * 40
+
+
+def test_promotion_rejects_missing_change(monkeypatch):
+    monkeypatch.setattr(
+        main,
+        "get_proposed_change",
+        lambda change_id: None
+    )
+
+    result = main.promote_validated_change("missing-change")
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == "Change not found"
+
+
+def test_promotion_blocks_unapproved_change(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["status"] = "PENDING_APPROVAL"
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "approved" in result["error"]
+
+
+def test_promotion_blocks_failed_safety_check(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["safety_status"] = "FAILED"
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "Safety checks" in result["error"]
+
+
+def test_promotion_blocks_failed_automated_validation(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["validation_status"] = "FAILED"
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "Automated validation" in result["error"]
+
+
+def test_promotion_blocks_unmerged_change(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["merge_status"] = "PENDING"
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "merged" in result["error"]
+
+
+def test_promotion_blocks_failed_integration_validation(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["integration_validation_status"] = "FAILED"
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "Integration validation" in result["error"]
+
+
+def test_promotion_rejects_mismatched_validated_commit(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["integration_validated_merge_commit"] = "d" * 40
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "does not match" in result["error"]
+
+
+def test_promotion_rejects_missing_merge_metadata(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+    change["merge_result"].pop("target_commit")
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "FAILED"
+    assert "metadata is missing" in result["error"]
+
+
+def test_promotion_returns_git_failure_without_recording(monkeypatch):
+    change, change_id, _ = setup_promotion_endpoint(monkeypatch)
+
+    monkeypatch.setattr(
+        main,
+        "promote_integration_branch",
+        lambda **kwargs: {
+            "status": "FAILED",
+            "error": "Target branch has changed"
+        }
+    )
+
+    recording_called = False
+
+    def fake_record(**kwargs):
+        nonlocal recording_called
+        recording_called = True
+        return {"status": "PROMOTED"}
+
+    monkeypatch.setattr(
+        main,
+        "record_promotion_result",
+        fake_record
+    )
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "FAILED"
+    assert recording_called is False
+
+
+def test_promotion_reports_recording_failure_after_git_promotion(
+        monkeypatch
+):
+    change, change_id, promotion_result = setup_promotion_endpoint(
+        monkeypatch
+    )
+
+    monkeypatch.setattr(
+        main,
+        "promote_integration_branch",
+        lambda **kwargs: promotion_result
+    )
+
+    monkeypatch.setattr(
+        main,
+        "record_promotion_result",
+        lambda **kwargs: {
+            "status": "FAILED",
+            "error": "Could not persist promotion"
+        }
+    )
+
+    result = main.promote_validated_change(change_id)
+
+    assert result["status"] == "PROMOTED_RECORDING_FAILED"
+    assert result["promotion_result"]["promoted_commit"] == "c" * 40

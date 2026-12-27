@@ -1362,3 +1362,247 @@ def test_approval_handles_invalid_git_repository(
 
     assert result["status"] == "FAILED"
     assert result["error"] == "Simulated invalid Git repository"
+
+
+# --------------------------------------------------
+# Promotion result recording tests
+# --------------------------------------------------
+
+def _promotion_fixture(monkeypatch, tmp_path):
+    pending_dir = tmp_path / "pending"
+    pending_dir.mkdir()
+
+    merge_commit = "a" * 40
+    integration_branch = "devpilot/integration/test-change"
+
+    change = {
+        "status": "APPROVED",
+        "merge_status": "MERGED",
+        "integration_validation_status": "PASSED",
+        "integration_validated_merge_commit": merge_commit,
+        "merge_result": {
+            "merge_commit": merge_commit,
+            "integration_branch": integration_branch,
+            "target_branch": "main"
+        }
+    }
+
+    monkeypatch.setattr(change_manager, "PENDING_DIR", pending_dir)
+    monkeypatch.setattr(
+        change_manager,
+        "get_proposed_change",
+        lambda change_id: change
+    )
+
+    return {
+        "change_id": "promotion-test-123",
+        "change": change,
+        "pending_dir": pending_dir,
+        "merge_commit": merge_commit,
+        "integration_branch": integration_branch
+    }
+
+
+def _successful_promotion_result(fixture):
+    return {
+        "status": "PROMOTED",
+        "promoted_commit": fixture["merge_commit"],
+        "integration_branch": fixture["integration_branch"],
+        "target_branch": "main"
+    }
+
+
+def test_promotion_recording_rejects_missing_change(monkeypatch):
+    monkeypatch.setattr(
+        change_manager,
+        "get_proposed_change",
+        lambda change_id: None
+    )
+
+    result = change_manager.record_promotion_result(
+        "missing-change",
+        {"status": "PROMOTED"}
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == "Change not found"
+
+
+def test_promotion_recording_requires_approved_change(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+    fixture["change"]["status"] = "PENDING_APPROVAL"
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        _successful_promotion_result(fixture)
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Only approved changes can be promoted"
+    )
+
+
+def test_promotion_recording_requires_merged_change(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+    fixture["change"]["merge_status"] = "PENDING"
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        _successful_promotion_result(fixture)
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Change must be merged before promotion"
+    )
+
+
+def test_promotion_recording_requires_passed_integration_validation(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+    fixture["change"]["integration_validation_status"] = "FAILED"
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        _successful_promotion_result(fixture)
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Integration validation has not passed"
+    )
+
+
+def test_promotion_recording_rejects_invalid_result(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        None
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == "Invalid promotion result"
+
+
+def test_promotion_recording_rejects_mismatched_commit(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+
+    promotion_result = _successful_promotion_result(fixture)
+    promotion_result["promoted_commit"] = "b" * 40
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Promoted commit does not match the validated commit"
+    )
+
+
+def test_promotion_recording_rejects_mismatched_integration_branch(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+
+    promotion_result = _successful_promotion_result(fixture)
+    promotion_result["integration_branch"] = "devpilot/unexpected"
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Promoted integration branch does not match"
+    )
+
+
+def test_promotion_recording_saves_successful_result(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+    promotion_result = _successful_promotion_result(fixture)
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert result["change_id"] == fixture["change_id"]
+    assert result["promotion_status"] == "PROMOTED"
+    assert result["promoted_commit"] == fixture["merge_commit"]
+
+    saved_file = (
+            fixture["pending_dir"] /
+            f"{fixture['change_id']}.json"
+    )
+
+    assert saved_file.exists()
+
+    import json
+
+    saved_change = json.loads(
+        saved_file.read_text(encoding="utf-8")
+    )
+
+    assert saved_change["promotion_status"] == "PROMOTED"
+    assert saved_change["promoted_commit_hash"] == fixture["merge_commit"]
+    assert saved_change["promotion_result"] == promotion_result
+    assert saved_change["promoted_at"] is not None
+
+
+def test_promotion_recording_rejects_duplicate_promotion(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+    promotion_result = _successful_promotion_result(fixture)
+
+    first_result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert first_result["promotion_status"] == "PROMOTED"
+
+    second_result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert second_result["status"] == "FAILED"
+    assert second_result["error"] == (
+        "This change has already been promoted"
+    )
+
+
+def test_promotion_recording_rejects_mismatched_target_branch(
+        monkeypatch, tmp_path
+):
+    fixture = _promotion_fixture(monkeypatch, tmp_path)
+
+    promotion_result = _successful_promotion_result(fixture)
+    promotion_result["target_branch"] = "develop"
+
+    result = change_manager.record_promotion_result(
+        fixture["change_id"],
+        promotion_result
+    )
+
+    assert result["status"] == "FAILED"
+    assert result["error"] == (
+        "Promoted target branch does not match"
+    )

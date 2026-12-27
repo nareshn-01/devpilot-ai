@@ -542,3 +542,180 @@ def merge_git_branch(
             "status": "FAILED",
             "error": str(e)
         }
+
+# ==================================================
+# PROMOTE VALIDATED INTEGRATION BRANCH
+# ==================================================
+
+def promote_integration_branch(
+        repository_name: str,
+        target_branch: str,
+        integration_branch: str,
+        expected_target_commit: str,
+        expected_source_commit: str,
+        expected_merge_commit: str,
+        validated_merge_commit: str
+):
+    """
+    Promote a validated integration branch into the original
+    target branch using a fast-forward-only merge.
+
+    Safety requirements:
+    - Original repository must have a clean working tree.
+    - Target branch must be checked out.
+    - Target HEAD must match the recorded target commit.
+    - Integration branch must point to the expected merge commit.
+    - The merge commit must have the expected two parents.
+    - The validated commit must match the expected merge commit.
+
+    No force push or remote push is performed.
+    """
+
+    try:
+        # 1. Validate required inputs.
+        required_values = [
+            repository_name,
+            target_branch,
+            integration_branch,
+            expected_target_commit,
+            expected_source_commit,
+            expected_merge_commit,
+            validated_merge_commit
+        ]
+
+        if not all(required_values):
+            raise ValueError("Promotion information is incomplete")
+
+        # 2. Ensure only the exact validated commit can be promoted.
+        if validated_merge_commit != expected_merge_commit:
+            raise ValueError(
+                "Integration merge commit does not match "
+                "the validated commit"
+            )
+
+        # 3. Open the original repository.
+        repo, repo_path = _get_repository(repository_name)
+
+        actual_repository_path = Path(
+            repo.working_tree_dir
+        ).resolve()
+
+        if actual_repository_path != repo_path:
+            raise ValueError(
+                "Original repository path verification failed"
+            )
+
+        # 4. Reject detached HEAD.
+        if repo.head.is_detached:
+            raise ValueError(
+                "Original repository is in detached HEAD state"
+            )
+
+        # 5. Target branch must already be checked out.
+        if repo.active_branch.name != target_branch:
+            raise ValueError(
+                "Original repository is not checked out "
+                "on the expected target branch"
+            )
+
+        # 6. Reject all uncommitted and untracked changes.
+        if repo.is_dirty(untracked_files=True):
+            raise ValueError(
+                "Original repository has uncommitted or "
+                "untracked changes. Promotion blocked."
+            )
+
+        # 7. Verify target branch has not advanced.
+        current_target_commit = repo.head.commit.hexsha
+
+        if current_target_commit != expected_target_commit:
+            raise ValueError(
+                "Target branch has changed since integration. "
+                "Create and validate a new integration merge."
+            )
+
+        # 8. Verify integration branch exists.
+        if integration_branch not in repo.heads:
+            raise ValueError(
+                "Integration branch does not exist"
+            )
+
+        integration_head = repo.commit(integration_branch)
+
+        # 9. Verify integration branch still points to the
+        # exact validated merge commit.
+        if integration_head.hexsha != expected_merge_commit:
+            raise ValueError(
+                "Integration branch does not point to "
+                "the expected validated merge commit"
+            )
+
+        # 10. Verify the merge commit has exactly two parents.
+        if len(integration_head.parents) != 2:
+            raise ValueError(
+                "Integration commit is not an expected "
+                "two-parent merge commit"
+            )
+
+        actual_target_parent = integration_head.parents[0].hexsha
+        actual_source_parent = integration_head.parents[1].hexsha
+
+        if actual_target_parent != expected_target_commit:
+            raise ValueError(
+                "Integration merge target parent does not match "
+                "the recorded target commit"
+            )
+
+        if actual_source_parent != expected_source_commit:
+            raise ValueError(
+                "Integration merge source parent does not match "
+                "the approved source commit"
+            )
+
+        # 11. Promote using fast-forward-only merge.
+        # This cannot create an unexpected merge commit.
+        repo.git.merge(
+            "--ff-only",
+            integration_branch
+        )
+
+        # 12. Verify promotion result.
+        promoted_commit = repo.head.commit.hexsha
+
+        if promoted_commit != expected_merge_commit:
+            raise ValueError(
+                "Promotion completed but HEAD does not match "
+                "the expected integration merge commit"
+            )
+
+        return {
+            "status": "PROMOTED",
+            "repository": repository_name,
+            "target_branch": target_branch,
+            "integration_branch": integration_branch,
+            "previous_target_commit": expected_target_commit,
+            "source_commit": expected_source_commit,
+            "promoted_commit": promoted_commit,
+            "message": (
+                "Validated integration branch successfully "
+                "promoted to the target branch."
+            )
+        }
+
+    except ValueError as exc:
+        return {
+            "status": "FAILED",
+            "error": str(exc)
+        }
+
+    except (InvalidGitRepositoryError, GitCommandError) as exc:
+        return {
+            "status": "FAILED",
+            "error": str(exc)
+        }
+
+    except Exception as exc:
+        return {
+            "status": "FAILED",
+            "error": str(exc)
+        }

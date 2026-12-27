@@ -790,49 +790,69 @@ def record_merge_result(change_id, merge_result):
 def record_integration_validation_result(change_id, validation_result):
     """
     Record validation performed against the isolated integration worktree.
-    This does not alter approval status, merge status, branches, or worktrees.
+    Store the exact merge commit when available.
     """
 
     change = get_proposed_change(change_id)
 
     if change is None:
-        return {"status": "FAILED", "error": "Change not found"}
+        return {
+            "status": "FAILED",
+            "error": "Change not found"
+        }
 
     if change.get("status") != "APPROVED":
         return {
             "status": "FAILED",
-            "error": "Only approved changes can have integration validation recorded"
+            "error": (
+                "Only approved changes can have "
+                "integration validation recorded"
+            )
         }
 
     if change.get("merge_status") != "MERGED":
         return {
             "status": "FAILED",
-            "error": "Change must be successfully merged before integration validation"
+            "error": (
+                "Change must be successfully merged before "
+                "integration validation"
+            )
         }
 
     if not isinstance(validation_result, dict):
-        return {"status": "FAILED", "error": "Invalid integration validation result"}
+        return {
+            "status": "FAILED",
+            "error": "Invalid integration validation result"
+        }
 
     validation_status = validation_result.get("status")
+
     if validation_status not in ("PASSED", "FAILED"):
         return {
             "status": "FAILED",
-            "error": "Integration validation status must be PASSED or FAILED"
+            "error": (
+                "Integration validation status must be PASSED or FAILED"
+            )
         }
 
     merge_result = change.get("merge_result") or {}
+
     expected_worktree = merge_result.get("worktree_path")
     actual_worktree = validation_result.get("worktree_path")
 
     if not expected_worktree or not actual_worktree:
         return {
             "status": "FAILED",
-            "error": "Integration worktree path is missing from merge or validation result"
+            "error": (
+                "Integration worktree path is missing from merge "
+                "or validation result"
+            )
         }
 
     try:
         expected_path = Path(expected_worktree).resolve()
         actual_path = Path(actual_worktree).resolve()
+
     except (OSError, TypeError, ValueError) as exc:
         return {
             "status": "FAILED",
@@ -842,16 +862,27 @@ def record_integration_validation_result(change_id, validation_result):
     if expected_path != actual_path:
         return {
             "status": "FAILED",
-            "error": "Validation result does not belong to the recorded integration worktree",
+            "error": (
+                "Validation result does not belong to "
+                "the recorded integration worktree"
+            ),
             "expected_worktree_path": str(expected_path),
             "actual_worktree_path": str(actual_path)
         }
 
+    # Store the merge commit that was validated, if available.
+    change["integration_validated_merge_commit"] = (
+        merge_result.get("merge_commit")
+    )
+
     change["integration_validation_status"] = validation_status
     change["integration_validation_result"] = validation_result
-    change["integration_validated_at"] = datetime.now(timezone.utc).isoformat()
+    change["integration_validated_at"] = (
+        datetime.now(timezone.utc).isoformat()
+    )
 
     change_file = PENDING_DIR / f"{change_id}.json"
+
     change_file.write_text(
         json.dumps(change, indent=4),
         encoding="utf-8"
@@ -862,4 +893,121 @@ def record_integration_validation_result(change_id, validation_result):
         "merge_status": change.get("merge_status"),
         "integration_validation_status": validation_status,
         "message": "Integration validation result recorded successfully"
+    }
+
+# -------------------------
+# Record Promotion Result
+# -------------------------
+
+def record_promotion_result(change_id, promotion_result):
+    """
+    Record successful promotion of a validated integration commit
+    into the original target branch.
+    """
+
+    change = get_proposed_change(change_id)
+
+    if change is None:
+        return {
+            "status": "FAILED",
+            "error": "Change not found"
+        }
+
+    if change.get("status") != "APPROVED":
+        return {
+            "status": "FAILED",
+            "error": "Only approved changes can be promoted"
+        }
+
+    if change.get("merge_status") != "MERGED":
+        return {
+            "status": "FAILED",
+            "error": "Change must be merged before promotion"
+        }
+
+    if change.get("integration_validation_status") != "PASSED":
+        return {
+            "status": "FAILED",
+            "error": "Integration validation has not passed"
+        }
+
+    if not isinstance(promotion_result, dict):
+        return {
+            "status": "FAILED",
+            "error": "Invalid promotion result"
+        }
+
+    if promotion_result.get("status") != "PROMOTED":
+        return {
+            "status": "FAILED",
+            "error": "Promotion operation was not successful"
+        }
+
+    merge_result = change.get("merge_result") or {}
+
+    expected_commit = merge_result.get("merge_commit")
+    validated_commit = change.get(
+        "integration_validated_merge_commit"
+    )
+    promoted_commit = promotion_result.get("promoted_commit")
+
+    if not expected_commit or not validated_commit:
+        return {
+            "status": "FAILED",
+            "error": "Validated merge commit information is missing"
+        }
+
+    if expected_commit != validated_commit:
+        return {
+            "status": "FAILED",
+            "error": "Recorded validation does not match the merge commit"
+        }
+
+    if promoted_commit != validated_commit:
+        return {
+            "status": "FAILED",
+            "error": "Promoted commit does not match the validated commit"
+        }
+
+    if (
+            promotion_result.get("integration_branch")
+            != merge_result.get("integration_branch")
+    ):
+        return {
+            "status": "FAILED",
+            "error": "Promoted integration branch does not match"
+        }
+
+    if (
+            promotion_result.get("target_branch")
+            != merge_result.get("target_branch")
+    ):
+        return {
+            "status": "FAILED",
+            "error": "Promoted target branch does not match"
+        }
+
+    if change.get("promotion_status") == "PROMOTED":
+        return {
+            "status": "FAILED",
+            "error": "This change has already been promoted"
+        }
+
+    change["promotion_status"] = "PROMOTED"
+    change["promotion_result"] = promotion_result
+    change["promoted_commit_hash"] = promoted_commit
+    change["promoted_at"] = datetime.now(timezone.utc).isoformat()
+
+    change_file = PENDING_DIR / f"{change_id}.json"
+
+    change_file.write_text(
+        json.dumps(change, indent=4),
+        encoding="utf-8"
+    )
+
+    return {
+        "change_id": change_id,
+        "promotion_status": "PROMOTED",
+        "promoted_commit": promoted_commit,
+        "message": "Promotion result recorded successfully"
     }

@@ -15,7 +15,8 @@ from app.agents.git_agent import (
     get_repository_status,
     create_git_branch,
     create_branch_with_worktree,
-    merge_git_branch
+    merge_git_branch,
+    promote_integration_branch
 )
 
 from app.agents.change_manager import (
@@ -27,7 +28,8 @@ from app.agents.change_manager import (
     approve_change,
     reject_change,
     record_merge_result,
-    record_integration_validation_result
+    record_integration_validation_result,
+    record_promotion_result
 )
 
 
@@ -947,4 +949,131 @@ def validate_integration_change(change_id: str):
         "merge_commit": expected_merge_commit,
         "validation_result": validation_result,
         "recording_result": recording_result
+    }
+
+# ==================================================
+# 15. PROMOTE VALIDATED INTEGRATION CHANGES
+# ==================================================
+
+@app.post("/api/v1/changes/{change_id}/promote")
+def promote_validated_change(change_id: str):
+
+    # 1. Retrieve the proposal.
+    change = get_proposed_change(change_id)
+
+    if change is None:
+        return {
+            "status": "FAILED",
+            "error": "Change not found"
+        }
+
+    # 2. Verify approval.
+    if change.get("status") != "APPROVED":
+        return {
+            "status": "BLOCKED",
+            "error": "Only approved changes can be promoted"
+        }
+
+    # 3. Verify original safety and validation gates.
+    if change.get("safety_status") != "PASSED":
+        return {
+            "status": "BLOCKED",
+            "error": "Safety checks must pass before promotion"
+        }
+
+    if change.get("validation_status") != "PASSED":
+        return {
+            "status": "BLOCKED",
+            "error": "Automated validation must pass before promotion"
+        }
+
+    # 4. Require a successful merge and integration validation.
+    if change.get("merge_status") != "MERGED":
+        return {
+            "status": "BLOCKED",
+            "error": "Change must be merged before promotion"
+        }
+
+    if change.get("integration_validation_status") != "PASSED":
+        return {
+            "status": "BLOCKED",
+            "error": "Integration validation must pass before promotion"
+        }
+
+    # 5. Verify recorded merge metadata.
+    merge_result = change.get("merge_result") or {}
+
+    repository_name = change.get("repository_name")
+    target_branch = merge_result.get("target_branch")
+    integration_branch = merge_result.get("integration_branch")
+    target_commit = merge_result.get("target_commit")
+    source_commit = merge_result.get("source_commit")
+    merge_commit = merge_result.get("merge_commit")
+
+    validated_merge_commit = change.get(
+        "integration_validated_merge_commit"
+    )
+
+    if not all([
+        repository_name,
+        target_branch,
+        integration_branch,
+        target_commit,
+        source_commit,
+        merge_commit,
+        validated_merge_commit
+    ]):
+        return {
+            "status": "FAILED",
+            "error": "Required promotion metadata is missing"
+        }
+
+    # 6. Ensure the exact validated commit is being promoted.
+    if validated_merge_commit != merge_commit:
+        return {
+            "status": "BLOCKED",
+            "error": "Validated commit does not match the recorded merge commit"
+        }
+
+    # 7. Promote using the Git agent's safety checks.
+    promotion_result = promote_integration_branch(
+        repository_name=repository_name,
+        target_branch=target_branch,
+        integration_branch=integration_branch,
+        expected_target_commit=target_commit,
+        expected_source_commit=source_commit,
+        expected_merge_commit=merge_commit,
+        validated_merge_commit=validated_merge_commit
+    )
+
+    if promotion_result.get("status") != "PROMOTED":
+        return promotion_result
+
+    # 8. Persist the successful promotion.
+    recording_result = record_promotion_result(
+        change_id=change_id,
+        promotion_result=promotion_result
+    )
+
+    if recording_result.get("promotion_status") != "PROMOTED":
+        return {
+            "status": "PROMOTED_RECORDING_FAILED",
+            "error": (
+                "Git promotion succeeded, but recording the result failed. "
+                "The promoted commit is already on the target branch."
+            ),
+            "promotion_result": promotion_result,
+            "recording_result": recording_result
+        }
+
+    # 9. Return the final result.
+    return {
+        "status": "PROMOTED",
+        "change_id": change_id,
+        "target_branch": target_branch,
+        "integration_branch": integration_branch,
+        "promoted_commit": promotion_result.get("promoted_commit"),
+        "promotion_result": promotion_result,
+        "recording_result": recording_result,
+        "message": "Validated integration changes successfully promoted."
     }

@@ -311,3 +311,156 @@ def test_merge_git_branch_detects_conflict(
 
     # Original target branch must remain unchanged.
     assert repo.heads[target_branch].commit.hexsha == target_commit
+
+
+# --------------------------------------------------
+# Integration branch promotion tests
+# --------------------------------------------------
+
+def create_promotion_fixture(git_environment):
+    repo = git_environment["repo"]
+
+    target_branch = repo.active_branch.name
+    source_branch = "feature/promotion-test"
+
+    # Create a feature branch and add a commit.
+    repo.create_head(source_branch)
+    repo.git.checkout(source_branch)
+
+    feature_file = (
+            git_environment["repository_path"] / "promotion.txt"
+    )
+    feature_file.write_text(
+        "Validated feature implementation\n",
+        encoding="utf-8"
+    )
+
+    repo.index.add(["promotion.txt"])
+    repo.index.commit("Add validated feature")
+
+    # Return to the original target branch.
+    repo.git.checkout(target_branch)
+
+    # Create an isolated integration merge.
+    merge_result = git_agent.merge_git_branch(
+        "test-repo",
+        source_branch,
+        target_branch,
+        "promotion-test"
+    )
+
+    assert merge_result["status"] == "MERGED"
+
+    return {
+        "repo": repo,
+        "target_branch": target_branch,
+        "integration_branch": merge_result["integration_branch"],
+        "source_commit": merge_result["source_commit"],
+        "target_commit": merge_result["target_commit"],
+        "merge_commit": merge_result["merge_commit"],
+    }
+
+
+def promote_fixture(fixture, validated_merge_commit=None):
+    merge_commit = fixture["merge_commit"]
+
+    if validated_merge_commit is None:
+        validated_merge_commit = merge_commit
+
+    return git_agent.promote_integration_branch(
+        repository_name="test-repo",
+        target_branch=fixture["target_branch"],
+        integration_branch=fixture["integration_branch"],
+        expected_target_commit=fixture["target_commit"],
+        expected_source_commit=fixture["source_commit"],
+        expected_merge_commit=merge_commit,
+        validated_merge_commit=validated_merge_commit
+    )
+
+
+def test_promote_integration_branch_successfully(
+        git_environment
+):
+    fixture = create_promotion_fixture(git_environment)
+    repo = fixture["repo"]
+
+    result = promote_fixture(fixture)
+
+    assert result["status"] == "PROMOTED"
+    assert result["promoted_commit"] == fixture["merge_commit"]
+
+    # Original target branch now points to the merge commit.
+    assert repo.head.commit.hexsha == fixture["merge_commit"]
+
+
+def test_promotion_blocked_when_repository_is_dirty(
+        git_environment
+):
+    fixture = create_promotion_fixture(git_environment)
+
+    dirty_file = (
+            git_environment["repository_path"] / "uncommitted.txt"
+    )
+    dirty_file.write_text(
+        "Uncommitted change\n",
+        encoding="utf-8"
+    )
+
+    result = promote_fixture(fixture)
+
+    assert result["status"] == "FAILED"
+    assert "uncommitted" in result["error"].lower()
+
+
+def test_promotion_blocked_when_target_branch_changes(
+        git_environment
+):
+    fixture = create_promotion_fixture(git_environment)
+    repo = fixture["repo"]
+
+    changed_file = (
+            git_environment["repository_path"] / "target-update.txt"
+    )
+    changed_file.write_text(
+        "Unexpected target update\n",
+        encoding="utf-8"
+    )
+
+    repo.index.add(["target-update.txt"])
+    repo.index.commit("Unexpected target update")
+
+    result = promote_fixture(fixture)
+
+    assert result["status"] == "FAILED"
+    assert "target branch has changed" in result["error"].lower()
+
+
+def test_promotion_blocked_when_validated_commit_mismatches(
+        git_environment
+):
+    fixture = create_promotion_fixture(git_environment)
+
+    result = promote_fixture(
+        fixture,
+        validated_merge_commit="invalid-validated-commit"
+    )
+
+    assert result["status"] == "FAILED"
+    assert "does not match" in result["error"].lower()
+
+
+def test_promotion_blocked_when_integration_branch_changes(
+        git_environment
+):
+    fixture = create_promotion_fixture(git_environment)
+    repo = fixture["repo"]
+
+    # Move the integration branch to a different existing commit.
+    repo.heads[fixture["integration_branch"]].set_commit(
+        fixture["source_commit"]
+    )
+
+    result = promote_fixture(fixture)
+
+    assert result["status"] == "FAILED"
+    assert "does not point to" in result["error"].lower()
