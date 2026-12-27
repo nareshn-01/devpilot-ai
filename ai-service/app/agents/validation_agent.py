@@ -65,8 +65,9 @@ def extract_maven_test_summary(output: str):
 
 
 
+
 def validate_python_change(worktree: Path, target_file: Path):
-    """Validate Python syntax and run discovered unittest tests."""
+    """Validate Python syntax and run the worktree's pytest suite."""
     try:
         source = target_file.read_text(encoding="utf-8")
         compile(source, str(target_file), "exec")
@@ -81,30 +82,13 @@ def validate_python_change(worktree: Path, target_file: Path):
             }
         }
 
-    excluded = {".git", ".venv", "venv", "__pycache__"}
-    test_files = [
-        item for item in worktree.rglob("test*.py")
-        if not any(part in excluded for part in item.parts)
-    ]
-
-    if not test_files:
-        return {
-            "status": "PASSED",
-            "message": "Python syntax validation passed. No unittest files found; tests were not run.",
-            "exit_code": 0,
-            "worktree_path": str(worktree),
-            "validation_report": {
-                "syntax_status": "PASSED",
-                "tests_status": "NOT_RUN",
-                "tests_discovered": 0
-            }
-        }
-
     try:
         result = subprocess.run(
             [
-                sys.executable, "-m", "unittest", "discover",
-                "-s", str(worktree), "-p", "test*.py"
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q"
             ],
             cwd=str(worktree),
             capture_output=True,
@@ -114,7 +98,7 @@ def validate_python_change(worktree: Path, target_file: Path):
     except subprocess.TimeoutExpired:
         return {
             "status": "FAILED",
-            "message": "Python unittest validation timed out after 300 seconds.",
+            "message": "Python pytest validation timed out after 300 seconds.",
             "worktree_path": str(worktree),
             "validation_report": {
                 "syntax_status": "PASSED",
@@ -123,20 +107,39 @@ def validate_python_change(worktree: Path, target_file: Path):
         }
 
     output = (result.stdout or "") + "\n" + (result.stderr or "")
+
+    if result.returncode == 5:
+        return {
+            "status": "FAILED",
+            "message": "Python validation failed: pytest collected no tests.",
+            "exit_code": result.returncode,
+            "worktree_path": str(worktree),
+            "validation_report": {
+                "syntax_status": "PASSED",
+                "tests_status": "FAILED",
+                "tests_discovered": 0
+            },
+            "output": output[-12000:]
+        }
+
     passed = result.returncode == 0
 
     return {
         "status": "PASSED" if passed else "FAILED",
-        "message": "Python validation completed." if passed else "Python unittest validation failed.",
+        "message": (
+            "Python pytest validation completed successfully."
+            if passed
+            else "Python pytest validation failed."
+        ),
         "exit_code": result.returncode,
         "worktree_path": str(worktree),
         "validation_report": {
             "syntax_status": "PASSED",
-            "tests_status": "PASSED" if passed else "FAILED",
-            "tests_discovered": len(test_files)
+            "tests_status": "PASSED" if passed else "FAILED"
         },
         "output": output[-12000:]
     }
+
 
 
 def validate_proposed_change(
