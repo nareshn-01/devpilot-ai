@@ -303,20 +303,145 @@ def modify_repository_code(request: CodeModificationRequest):
             "change_id": change_id
         }
 
-    # Save proposal with safety and semantic review results
-    approval = save_proposed_change(
-        repository_name=request.repository_name,
-        file_path=request.file_path,
-        original_code=original_code,
-        modified_code=modified_code,
-        change_summary=result.get("change_summary", ""),
-        branch_name=branch_name,
-        change_id=change_id,
-        worktree_path=worktree_path,
-        safety_check=result.get("safety_check"),
-        semantic_review=result.get("semantic_review"),
-        requirement_verification=result.get("requirement_verification")
+    # Check whether the proposal is safe to apply.
+    safety_check = result.get("safety_check")
+    requirement_verification = result.get(
+        "requirement_verification"
     )
+
+    safety_passed = (
+            isinstance(safety_check, dict)
+            and safety_check.get("passed") is True
+    )
+
+    requirement_status = (
+        requirement_verification.get("status")
+        if isinstance(requirement_verification, dict)
+        else "NEEDS_REVIEW"
+    )
+
+    if requirement_status not in (
+            "PASSED", "FAILED", "NEEDS_REVIEW"
+    ):
+        requirement_status = "NEEDS_REVIEW"
+
+    # Apply changes only when deterministic safety and requirement
+    # checks allow the proposal to proceed.
+    if safety_passed and requirement_status != "FAILED":
+
+        # Ensure the worktree file has not changed since it was read.
+        current_code = target_file.read_text(encoding="utf-8")
+
+        if current_code != original_code:
+            return {
+                "status": "FAILED",
+                "error": (
+                    "Worktree file changed unexpectedly. "
+                    "Proposal was not applied."
+                ),
+                "change_id": change_id,
+                "branch_name": branch_name,
+                "worktree_path": worktree_path
+            }
+
+        # Write the proposed content atomically within the isolated worktree.
+        temporary_file = target_file.with_name(
+            f".{target_file.name}.{change_id}.tmp"
+        )
+
+        try:
+            temporary_file.write_text(
+                modified_code,
+                encoding="utf-8"
+            )
+            temporary_file.replace(target_file)
+
+        except OSError as exc:
+            if temporary_file.exists():
+                temporary_file.unlink()
+
+            return {
+                "status": "FAILED",
+                "error": f"Could not apply proposed code: {exc}",
+                "change_id": change_id,
+                "branch_name": branch_name,
+                "worktree_path": worktree_path
+            }
+
+    # Save proposal with safety and semantic review results.
+    try:
+        approval = save_proposed_change(
+            repository_name=request.repository_name,
+            file_path=request.file_path,
+            original_code=original_code,
+            modified_code=modified_code,
+            change_summary=result.get("change_summary", ""),
+            branch_name=branch_name,
+            change_id=change_id,
+            worktree_path=worktree_path,
+            safety_check=safety_check,
+            semantic_review=result.get("semantic_review"),
+            requirement_verification=requirement_verification
+        )
+
+    except Exception as exc:
+        # Restore the original worktree file if proposal persistence fails.
+        if safety_passed and requirement_status != "FAILED":
+            try:
+                rollback_file = target_file.with_name(
+                    f".{target_file.name}.{change_id}.rollback"
+                )
+                rollback_file.write_text(
+                    original_code,
+                    encoding="utf-8"
+                )
+                rollback_file.replace(target_file)
+            except OSError as rollback_exc:
+                return {
+                    "status": "FAILED",
+                    "error": (
+                        f"Could not save proposal: {exc}. "
+                        f"Rollback also failed: {rollback_exc}"
+                    ),
+                    "change_id": change_id,
+                    "branch_name": branch_name,
+                    "worktree_path": worktree_path
+                }
+
+        return {
+            "status": "FAILED",
+            "error": f"Could not save proposal: {exc}",
+            "change_id": change_id,
+            "branch_name": branch_name,
+            "worktree_path": worktree_path
+        }
+
+    # Defensive rollback if the change manager rejects the proposal.
+    if (
+            approval.get("status") != "PENDING_APPROVAL"
+            and safety_passed
+            and requirement_status != "FAILED"
+    ):
+        try:
+            rollback_file = target_file.with_name(
+                f".{target_file.name}.{change_id}.rollback"
+            )
+            rollback_file.write_text(
+                original_code,
+                encoding="utf-8"
+            )
+            rollback_file.replace(target_file)
+        except OSError as rollback_exc:
+            return {
+                "status": "FAILED",
+                "error": (
+                    "Proposal was rejected and restoring the original "
+                    f"worktree file failed: {rollback_exc}"
+                ),
+                "change_id": change_id,
+                "branch_name": branch_name,
+                "worktree_path": worktree_path
+            }
 
     # Return immediately if safety checks or requirement verification failed.
     if approval["status"] == "REJECTED":
