@@ -464,10 +464,10 @@ def merge_git_branch(
 
         except GitCommandError as merge_error:
 
-            conflict_files = [
-                item.a_path
-                for item in integration_repo.index.unmerged_blobs()
-            ]
+            conflict_files = list(
+                integration_repo.index.unmerged_blobs().keys()
+            )
+
 
             return {
                 "status": "CONFLICT",
