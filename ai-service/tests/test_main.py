@@ -179,3 +179,173 @@ def test_unexpected_worktree_change_prevents_proposal_write(
     assert "changed unexpectedly" in result["error"]
     assert target_file.read_text(encoding="utf-8") == unexpected_code
     assert save_called is False
+
+
+def setup_integration_validation(monkeypatch, tmp_path):
+    """Create a real temporary Git repository for integration tests."""
+    worktree = tmp_path / "integration-worktree"
+    repo = main.Repo.init(worktree)
+
+    repo.git.config("user.name", "DevPilot Test")
+    repo.git.config("user.email", "test@devpilot.local")
+
+    test_file = worktree / "README.md"
+    test_file.write_text("Integration test\n", encoding="utf-8")
+
+    repo.index.add(["README.md"])
+    repo.index.commit("Initial integration commit")
+
+    branch = repo.create_head("devpilot/integration")
+    branch.checkout()
+
+    change_id = "integration-test-change"
+
+    change = {
+        "status": "APPROVED",
+        "merge_status": "MERGED",
+        "repository_name": "test-repo",
+        "file_path": "calculator.py",
+        "original_code": "def add(a, b): return a + b",
+        "modified_code": "def add(a, b): return a + b + 1",
+        "merge_result": {
+            "worktree_path": str(worktree),
+            "integration_branch": "devpilot/integration",
+            "merge_commit": repo.head.commit.hexsha
+        }
+    }
+
+    monkeypatch.setattr(
+        main,
+        "get_proposed_change",
+        lambda requested_id: change if requested_id == change_id else None
+    )
+
+    return repo, change, change_id
+
+
+def test_integration_validation_successfully_validates_and_records(
+    monkeypatch, tmp_path
+):
+    repo, change, change_id = setup_integration_validation(
+        monkeypatch, tmp_path
+    )
+
+    validation_result = {
+        "status": "PASSED",
+        "tests_status": "PASSED"
+    }
+
+    validator_called = {}
+
+    def fake_validator(**kwargs):
+        validator_called.update(kwargs)
+        return validation_result
+
+    monkeypatch.setattr(
+        main,
+        "validate_proposed_change",
+        fake_validator
+    )
+
+    monkeypatch.setattr(
+        main,
+        "record_integration_validation_result",
+        lambda change_id, validation_result: {
+            "status": validation_result["status"]
+        }
+    )
+
+    result = main.validate_integration_change(change_id)
+
+    assert result["status"] == "PASSED"
+    assert result["integration_branch"] == "devpilot/integration"
+    assert result["merge_commit"] == repo.head.commit.hexsha
+    assert validator_called["worktree_path"] == str(repo.working_tree_dir)
+    assert validator_called["repository_name"] == "test-repo"
+
+
+def test_integration_validation_blocks_unexpected_merge_commit(
+    monkeypatch, tmp_path
+):
+    repo, change, change_id = setup_integration_validation(
+        monkeypatch, tmp_path
+    )
+
+    change["merge_result"]["merge_commit"] = "0" * 40
+
+    validator_called = False
+
+    def fake_validator(**kwargs):
+        nonlocal validator_called
+        validator_called = True
+        return {"status": "PASSED"}
+
+    monkeypatch.setattr(
+        main,
+        "validate_proposed_change",
+        fake_validator
+    )
+
+    result = main.validate_integration_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "HEAD differs" in result["error"]
+    assert validator_called is False
+
+
+def test_integration_validation_blocks_unexpected_branch(
+    monkeypatch, tmp_path
+):
+    repo, change, change_id = setup_integration_validation(
+        monkeypatch, tmp_path
+    )
+
+    change["merge_result"]["integration_branch"] = "devpilot/unexpected"
+
+    validator_called = False
+
+    def fake_validator(**kwargs):
+        nonlocal validator_called
+        validator_called = True
+        return {"status": "PASSED"}
+
+    monkeypatch.setattr(
+        main,
+        "validate_proposed_change",
+        fake_validator
+    )
+
+    result = main.validate_integration_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "not on the recorded integration branch" in result["error"]
+    assert validator_called is False
+
+
+def test_integration_validation_rejects_unapproved_change(
+    monkeypatch, tmp_path
+):
+    repo, change, change_id = setup_integration_validation(
+        monkeypatch, tmp_path
+    )
+
+    change["status"] = "PENDING_APPROVAL"
+
+    validator_called = False
+
+    def fake_validator(**kwargs):
+        nonlocal validator_called
+        validator_called = True
+        return {"status": "PASSED"}
+
+    monkeypatch.setattr(
+        main,
+        "validate_proposed_change",
+        fake_validator
+    )
+
+    result = main.validate_integration_change(change_id)
+
+    assert result["status"] == "BLOCKED"
+    assert "Only approved changes" in result["error"]
+    assert validator_called is False
