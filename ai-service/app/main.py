@@ -19,6 +19,8 @@ from app.agents.git_agent import (
     promote_integration_branch
 )
 
+from app.services.execution_orchestrator import execute_autonomous_task
+
 from app.agents.change_manager import (
     save_proposed_change,
     get_proposed_change,
@@ -62,6 +64,13 @@ class CodeModificationRequest(BaseModel):
     repository_name: str
     file_path: str
     task: str
+
+
+class AutonomousTaskRequest(BaseModel):
+    repository_name: str
+    file_path: str
+    title: str
+    description: str
 
 
 class GitBranchRequest(BaseModel):
@@ -494,6 +503,28 @@ def modify_repository_code(request: CodeModificationRequest):
             "then run automated validation."
         )
     }
+
+
+@app.post("/api/v1/tasks/execute")
+def execute_autonomous_task_endpoint(request: AutonomousTaskRequest):
+    return execute_autonomous_task(
+        repository_name=request.repository_name,
+        file_path=request.file_path,
+        title=request.title,
+        description=request.description,
+        task_analyzer=analyze_task,
+        file_resolver=get_repository_file,
+        code_analyzer=analyze_code_file,
+        code_modifier=lambda repository_name, file_path, task: (
+            modify_repository_code(
+                CodeModificationRequest(
+                    repository_name=repository_name,
+                    file_path=file_path,
+                    task=task
+                )
+            )
+        )
+    )
 
 
 # ==================================================
