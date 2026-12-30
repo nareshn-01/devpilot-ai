@@ -1,8 +1,8 @@
 
 from pathlib import Path
+import uuid
 
 from git import Repo, InvalidGitRepositoryError, GitCommandError
-
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -200,14 +200,10 @@ def create_branch_with_worktree(
                 "error": "Branch already exists"
             }
 
-        worktree_name = branch_name.replace(
-            "/", "__"
-        )
+        worktree_name = uuid.uuid4().hex
 
         worktree_path = (
-            WORKTREES_DIR
-            / repository_name
-            / worktree_name
+            WORKTREES_DIR / worktree_name
         ).resolve()
 
         worktree_path.relative_to(WORKTREES_DIR)

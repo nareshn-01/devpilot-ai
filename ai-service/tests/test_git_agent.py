@@ -1,5 +1,6 @@
 
 import pytest
+from pathlib import Path
 from git import Repo
 
 from app.agents import git_agent
@@ -165,10 +166,9 @@ def test_create_branch_with_worktree_successfully(
 
     worktree_path = result["worktree_path"]
 
-    assert (
-            git_environment["worktrees_dir"] / "test-repo"
-    ).exists()
-
+    assert Path(worktree_path).parent == git_environment["worktrees_dir"]
+    assert Path(worktree_path).is_dir()
+    assert len(Path(worktree_path).name) == 32
     assert Repo(worktree_path).active_branch.name == (
         "feature/worktree-test"
     )
@@ -189,15 +189,20 @@ def test_create_branch_with_worktree_rejects_duplicate_branch(
 
 
 def test_create_branch_with_worktree_rejects_existing_directory(
-        git_environment
+        git_environment, monkeypatch
 ):
-    existing_path = (
-            git_environment["worktrees_dir"]
-            / "test-repo"
-            / "feature__existing"
-    )
+    worktree_name = "a" * 32
 
-    existing_path.mkdir(parents=True)
+    existing_path = (
+            git_environment["worktrees_dir"] / worktree_name
+    )
+    existing_path.mkdir()
+
+    monkeypatch.setattr(
+        git_agent.uuid,
+        "uuid4",
+        lambda: type("FakeUUID", (), {"hex": worktree_name})()
+    )
 
     result = git_agent.create_branch_with_worktree(
         "test-repo",
