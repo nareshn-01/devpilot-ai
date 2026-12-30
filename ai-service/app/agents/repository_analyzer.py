@@ -1,6 +1,7 @@
 ﻿
 import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -41,7 +42,7 @@ def analyze_repository(repo_url: str):
         ):
             raise ValueError("Invalid repository name")
 
-        # Resolve and validate the repository directory
+        # Create the repository storage directory
         base_dir = (
                 Path(__file__).resolve().parent.parent.parent
                 / "cloned_repositories"
@@ -49,21 +50,21 @@ def analyze_repository(repo_url: str):
 
         base_dir.mkdir(parents=True, exist_ok=True)
 
-        # Include owner to prevent repository-name collisions
-        repo_path = (base_dir / f"{owner}__{repo_name}").resolve()
-
-        if not repo_path.is_relative_to(base_dir):
-            raise ValueError("Repository path escapes the allowed directory")
+        # Generate a filesystem path independently of user input
+        repo_path = Path(
+            tempfile.mkdtemp(
+                prefix="repository_",
+                dir=str(base_dir)
+            )
+        )
 
         try:
-            if (repo_path / ".git").exists():
-                repo = Repo(str(repo_path))
-                repo.remotes.origin.pull()
-            else:
-                repo = Repo.clone_from(repo_url, str(repo_path))
+            repo = Repo.clone_from(repo_url, str(repo_path))
 
         except Exception as error:
-            raise RuntimeError(f"Repository cloning or updating failed: {error}") from error
+            raise RuntimeError(
+                f"Repository cloning failed: {error}"
+            ) from error
 
         files = []
 

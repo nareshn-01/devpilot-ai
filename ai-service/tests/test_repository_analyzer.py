@@ -1,5 +1,6 @@
 
 import pytest
+from pathlib import Path
 
 from app.agents.repository_analyzer import analyze_repository
 
@@ -26,6 +27,8 @@ def test_rejects_invalid_repository_name():
     result = analyze_repository("https://github.com/user/%2Fetc")
 
     assert result["status"] == "FAILED"
+
+
 def test_accepts_valid_github_url_format(monkeypatch):
     def fake_clone_from(url, path):
         raise RuntimeError("Mock clone")
@@ -40,3 +43,45 @@ def test_accepts_valid_github_url_format(monkeypatch):
     assert result["repository_name"] == "project"
     assert result["status"] == "FAILED"
     assert "Mock clone" in result["error"]
+
+
+
+def test_clone_path_is_generated_independently_of_repository_name(
+        monkeypatch,
+        tmp_path
+):
+    captured = {}
+
+    class FakeRepo:
+        active_branch = type("Branch", (), {"name": "main"})()
+
+    def fake_clone_from(url, path):
+        captured["url"] = url
+        captured["path"] = Path(path)
+        return FakeRepo()
+
+    import app.agents.repository_analyzer as analyzer
+
+    # Redirect only the storage base directory.
+    monkeypatch.setattr(
+        analyzer,
+        "__file__",
+        str(tmp_path / "app" / "agents" / "repository_analyzer.py")
+    )
+
+    monkeypatch.setattr(
+        analyzer.Repo,
+        "clone_from",
+        fake_clone_from
+    )
+
+    result = analyze_repository(
+        "https://github.com/example/project.git"
+    )
+
+    assert result["status"] == "ANALYZED"
+    assert captured["url"] == "https://github.com/example/project.git"
+    assert captured["path"].parent == tmp_path / "cloned_repositories"
+    assert captured["path"].name.startswith("repository_")
+    assert "example" not in captured["path"].name
+    assert "project" not in captured["path"].name
