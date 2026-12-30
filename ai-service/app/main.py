@@ -120,23 +120,35 @@ def get_repository_file(repository_name: str, file_path: str):
 # ==================================================
 
 def get_worktree_file(worktree_path: str, file_path: str):
-
-    worktree_dir = Path(worktree_path).resolve()
-
     try:
-        target_file = (
-                worktree_dir / file_path
-        ).resolve()
+        worktree_dir = Path(worktree_path).resolve()
+        requested_path = Path(file_path)
 
-        target_file.relative_to(worktree_dir)
+        # Reject absolute paths and directory traversal.
+        if requested_path.is_absolute() or ".." in requested_path.parts:
+            return None
 
-    except ValueError:
+        requested_relative = requested_path.as_posix()
+
+        # Search only within the trusted worktree.
+        for candidate in worktree_dir.rglob("*"):
+            if not candidate.is_file():
+                continue
+
+            resolved_candidate = candidate.resolve()
+
+            try:
+                resolved_candidate.relative_to(worktree_dir)
+            except ValueError:
+                continue
+
+            if candidate.relative_to(worktree_dir).as_posix() == requested_relative:
+                return resolved_candidate
+
+    except (OSError, ValueError, RuntimeError):
         return None
 
-    if not target_file.is_file():
-        return None
-
-    return target_file
+    return None
 
 
 # ==================================================

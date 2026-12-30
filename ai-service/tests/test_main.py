@@ -566,3 +566,71 @@ def test_promotion_reports_recording_failure_after_git_promotion(
 
     assert result["status"] == "PROMOTED_RECORDING_FAILED"
     assert result["promotion_result"]["promoted_commit"] == "c" * 40
+
+def test_get_worktree_file_returns_valid_file(tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    target = worktree / "calculator.py"
+    target.write_text("print('hello')", encoding="utf-8")
+
+    result = main.get_worktree_file(str(worktree), "calculator.py")
+
+    assert result == target.resolve()
+
+
+def test_get_worktree_file_returns_nested_file(tmp_path):
+    worktree = tmp_path / "worktree"
+    nested_dir = worktree / "src"
+    nested_dir.mkdir(parents=True)
+
+    target = nested_dir / "calculator.py"
+    target.write_text("print('hello')", encoding="utf-8")
+
+    result = main.get_worktree_file(str(worktree), "src/calculator.py")
+
+    assert result == target.resolve()
+
+
+def test_get_worktree_file_rejects_directory_traversal(tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("print('outside')", encoding="utf-8")
+
+    result = main.get_worktree_file(str(worktree), "../outside.py")
+
+    assert result is None
+
+
+def test_get_worktree_file_rejects_absolute_path(tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("print('outside')", encoding="utf-8")
+
+    result = main.get_worktree_file(str(worktree), str(outside_file))
+
+    assert result is None
+
+
+def test_get_worktree_file_rejects_symlink_outside_worktree(tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    outside_file = tmp_path / "outside.py"
+    outside_file.write_text("print('outside')", encoding="utf-8")
+
+    symlink = worktree / "outside_link.py"
+
+    try:
+        symlink.symlink_to(outside_file)
+    except OSError:
+        import pytest
+        pytest.skip("Symlink creation is not permitted on this system")
+
+    result = main.get_worktree_file(str(worktree), "outside_link.py")
+
+    assert result is None
