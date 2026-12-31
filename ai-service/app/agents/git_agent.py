@@ -1,6 +1,7 @@
 
 from pathlib import Path
 import uuid
+import re
 
 from git import Repo, InvalidGitRepositoryError, GitCommandError
 
@@ -18,6 +19,17 @@ WORKTREES_DIR = Path(r"C:\dpw").resolve()
 # ==================================================
 
 def _get_repository(repository_name: str):
+
+    # Allow only safe repository directory names.
+    if (
+            not isinstance(repository_name, str)
+            or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}",
+        repository_name
+    )
+            or repository_name.endswith(".")
+    ):
+        raise ValueError("Invalid repository name")
 
     repo_path = (
         REPOSITORIES_DIR / repository_name
