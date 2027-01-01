@@ -92,27 +92,34 @@ class MergeRequest(BaseModel):
 # ==================================================
 
 def get_repository_file(repository_name: str, file_path: str):
-
-    base_dir = (
-            Path(__file__).resolve().parent.parent
-            / "cloned_repositories"
-    ).resolve()
-
-    repo_dir = (base_dir / repository_name).resolve()
-
     try:
+        base_dir = (
+                Path(__file__).resolve().parent.parent
+                / "cloned_repositories"
+        ).resolve()
+
+        # Reject invalid or unsafe file paths.
+        if not isinstance(file_path, str) or not file_path.strip():
+            return None
+
+        requested_path = Path(file_path)
+
+        if requested_path.is_absolute() or ".." in requested_path.parts:
+            return None
+
+        repo_dir = (base_dir / repository_name).resolve()
         repo_dir.relative_to(base_dir)
 
-        target_file = (repo_dir / file_path).resolve()
+        target_file = (repo_dir / requested_path).resolve()
         target_file.relative_to(repo_dir)
 
-    except ValueError:
-        return None
+        if not target_file.is_file():
+            return None
 
-    if not target_file.is_file():
-        return None
+        return target_file
 
-    return target_file
+    except (ValueError, OSError, RuntimeError, TypeError):
+        return None
 
 
 # ==================================================
