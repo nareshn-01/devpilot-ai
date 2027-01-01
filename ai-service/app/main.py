@@ -98,18 +98,41 @@ def get_repository_file(repository_name: str, file_path: str):
                 / "cloned_repositories"
         ).resolve()
 
-        # Reject invalid or unsafe file paths.
+        # Validate repository name.
+        if not isinstance(repository_name, str) or not repository_name.strip():
+            return None
+
+        # Validate file path.
         if not isinstance(file_path, str) or not file_path.strip():
             return None
 
         requested_path = Path(file_path)
 
+        # Reject absolute paths and directory traversal.
         if requested_path.is_absolute() or ".." in requested_path.parts:
             return None
 
-        repo_dir = (base_dir / repository_name).resolve()
-        repo_dir.relative_to(base_dir)
+        # Find the repository by matching its name inside the trusted directory.
+        # Do not directly join the user-provided repository name to base_dir.
+        repo_dir = None
 
+        for candidate in base_dir.iterdir():
+            if candidate.name != repository_name:
+                continue
+
+            resolved_candidate = candidate.resolve()
+
+            # Ensure the repository remains inside the trusted directory.
+            resolved_candidate.relative_to(base_dir)
+
+            if resolved_candidate.is_dir():
+                repo_dir = resolved_candidate
+                break
+
+        if repo_dir is None:
+            return None
+
+        # Resolve the requested file and verify containment.
         target_file = (repo_dir / requested_path).resolve()
         target_file.relative_to(repo_dir)
 
