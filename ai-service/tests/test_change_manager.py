@@ -1361,7 +1361,7 @@ def test_approval_handles_invalid_git_repository(
     result = change_manager.approve_change(fixture["change_id"])
 
     assert result["status"] == "FAILED"
-    assert result["error"] == "Simulated invalid Git repository"
+    assert result["error"] == "Unable to verify the Git worktree for approval."
 
 
 # --------------------------------------------------

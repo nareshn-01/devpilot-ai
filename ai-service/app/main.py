@@ -1,5 +1,6 @@
 from pathlib import Path
 import uuid
+import logging
 
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -34,7 +35,7 @@ from app.agents.change_manager import (
     record_promotion_result
 )
 
-
+logger = logging.getLogger(__name__)
 app = FastAPI(
     title="DevPilot AI Service",
     description="Autonomous AI Software Engineering Agent",
@@ -409,13 +410,15 @@ def modify_repository_code(request: CodeModificationRequest):
             )
             temporary_file.replace(target_file)
 
-        except OSError as exc:
+        except OSError:
+            logger.exception("Failed to apply proposed code to worktree")
+
             if temporary_file.exists():
                 temporary_file.unlink()
 
             return {
                 "status": "FAILED",
-                "error": f"Could not apply proposed code: {exc}",
+                "error": "Could not apply proposed code. Please try again.",
                 "change_id": change_id,
                 "branch_name": branch_name,
                 "worktree_path": worktree_path
@@ -437,7 +440,9 @@ def modify_repository_code(request: CodeModificationRequest):
             requirement_verification=requirement_verification
         )
 
-    except Exception as exc:
+    except Exception:
+        logger.exception("Failed to save proposed change")
+
         # Restore the original worktree file if proposal persistence fails.
         if safety_passed and requirement_status != "FAILED":
             try:
@@ -449,13 +454,14 @@ def modify_repository_code(request: CodeModificationRequest):
                     encoding="utf-8"
                 )
                 rollback_file.replace(target_file)
-            except OSError as rollback_exc:
+
+            except OSError:
+                logger.exception(
+                    "Failed to restore original worktree file after proposal save failure"
+                )
                 return {
                     "status": "FAILED",
-                    "error": (
-                        f"Could not save proposal: {exc}. "
-                        f"Rollback also failed: {rollback_exc}"
-                    ),
+                    "error": "Could not save the proposal or restore the original file.",
                     "change_id": change_id,
                     "branch_name": branch_name,
                     "worktree_path": worktree_path
@@ -463,7 +469,7 @@ def modify_repository_code(request: CodeModificationRequest):
 
         return {
             "status": "FAILED",
-            "error": f"Could not save proposal: {exc}",
+            "error": "Could not save the proposal. Please try again.",
             "change_id": change_id,
             "branch_name": branch_name,
             "worktree_path": worktree_path
@@ -484,13 +490,13 @@ def modify_repository_code(request: CodeModificationRequest):
                 encoding="utf-8"
             )
             rollback_file.replace(target_file)
-        except OSError as rollback_exc:
+        except OSError:
+            logger.exception(
+                "Failed to restore original worktree file after proposal rejection"
+            )
             return {
                 "status": "FAILED",
-                "error": (
-                    "Proposal was rejected and restoring the original "
-                    f"worktree file failed: {rollback_exc}"
-                ),
+                "error": "Proposal was rejected, but restoring the original file failed.",
                 "change_id": change_id,
                 "branch_name": branch_name,
                 "worktree_path": worktree_path

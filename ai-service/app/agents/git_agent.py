@@ -2,8 +2,11 @@
 from pathlib import Path
 import uuid
 import re
+import logging
 
 from git import Repo, InvalidGitRepositoryError, GitCommandError
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -104,19 +107,21 @@ def get_repository_status(repository_name: str):
     except (ValueError, InvalidGitRepositoryError):
         return {
             "status": "FAILED",
-            "error": "Invalid Git repository or repository path"
+            "error": "Unable to retrieve repository status."
         }
 
-    except GitCommandError as e:
+    except GitCommandError:
+        logger.exception("Failed to get repository Git status")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Unable to retrieve repository status."
         }
 
-    except Exception as e:
+    except Exception:
+        logger.exception("Unexpected error while retrieving repository status")
         return {
-            "status": "FAILED",
-            "error": str(e)
+             "status": "FAILED",
+             "error": "Unable to retrieve repository status."
         }
 
 
@@ -163,22 +168,25 @@ def create_git_branch(
             "message": "Git branch created successfully"
         }
 
-    except ValueError as e:
+    except ValueError:
+        logger.exception("Invalid Git branch name")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Invalid Git branch name."
         }
 
-    except (InvalidGitRepositoryError, GitCommandError) as e:
+    except (InvalidGitRepositoryError, GitCommandError):
+        logger.exception("Failed to create Git branch")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Unable to create Git branch."
         }
 
-    except Exception as e:
+    except Exception:
+        logger.exception("Unexpected error while creating Git branch")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Unable to create Git branch."
         }
 
 

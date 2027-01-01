@@ -2,12 +2,14 @@ import json
 import uuid
 import difflib
 import re
+import logging
 
 from pathlib import Path
 from datetime import datetime, timezone
 
 from git import Repo, InvalidGitRepositoryError, GitCommandError
 
+logger = logging.getLogger(__name__)
 
 # -------------------------
 # Directory Configuration
@@ -578,10 +580,11 @@ def approve_change(change_id):
                 "actual_branch": repo.active_branch.name
             }
 
-    except (InvalidGitRepositoryError, GitCommandError) as e:
+    except (InvalidGitRepositoryError, GitCommandError):
+        logger.exception("Failed to open Git worktree during change approval")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Unable to verify the Git worktree for approval."
         }
 
     # Verify exact proposed contents

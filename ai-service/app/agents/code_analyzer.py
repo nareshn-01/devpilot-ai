@@ -2,6 +2,9 @@
 import os
 import httpx
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 MODEL_NAME = "qwen2.5-coder:1.5b"
@@ -60,9 +63,10 @@ Return ONLY valid JSON with:
 
         return analysis
 
-    except Exception as error:
+    except Exception:
+        logger.exception("Code analysis failed")
         return {
             "file_name": os.path.basename(file_path),
             "status": "FAILED",
-            "error": str(error)
+            "error": "Code analysis failed. Please try again."
         }

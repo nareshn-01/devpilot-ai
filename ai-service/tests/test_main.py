@@ -133,7 +133,7 @@ def test_original_file_restored_when_proposal_save_fails(
     result = main.modify_repository_code(request)
 
     assert result["status"] == "FAILED"
-    assert "Simulated persistence failure" in result["error"]
+    assert result["error"] == "Could not save the proposal. Please try again."
     assert target_file.read_text(encoding="utf-8") == original_code
 
 
