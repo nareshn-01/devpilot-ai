@@ -394,14 +394,10 @@ def merge_git_branch(
         # 6. Create isolated integration worktree
         # --------------------------------------------------
 
-        worktree_name = integration_branch.replace(
-            "/", "__"
-        )
+        worktree_name = uuid.uuid4().hex
 
         integration_worktree = (
-            WORKTREES_DIR
-            / repository_name
-            / worktree_name
+            WORKTREES_DIR / worktree_name
         ).resolve()
 
         integration_worktree.relative_to(
