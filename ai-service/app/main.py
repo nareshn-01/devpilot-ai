@@ -293,8 +293,7 @@ def modify_repository_code(request: CodeModificationRequest):
 
         return {
             "status": "FAILED",
-            "error": "Could not create isolated Git worktree",
-            "details": worktree_result
+            "error": "Could not create isolated Git worktree. Please try again."
         }
 
     worktree_path = worktree_result["worktree_path"]
@@ -831,16 +830,18 @@ def merge_approved_code_change(
                 "actual_source_commit": actual_source_commit
             }
 
-    except (ValueError, InvalidGitRepositoryError, GitCommandError) as e:
+    except (ValueError, InvalidGitRepositoryError, GitCommandError):
+        logger.exception("Could not verify approved source branch")
         return {
             "status": "FAILED",
-            "error": f"Could not verify approved source branch: {str(e)}"
+            "error": "Could not verify the approved source branch."
         }
 
-    except Exception as e:
+    except Exception:
+        logger.exception("Unexpected error during source branch verification")
         return {
             "status": "FAILED",
-            "error": f"Source branch verification failed: {str(e)}"
+            "error": "An unexpected error occurred during source branch verification."
         }
 
     # 6. Execute merge in an isolated integration worktree

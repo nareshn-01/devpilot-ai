@@ -71,10 +71,10 @@ def validate_python_change(worktree: Path, target_file: Path):
     try:
         source = target_file.read_text(encoding="utf-8")
         compile(source, str(target_file), "exec")
-    except (SyntaxError, UnicodeError) as exc:
+    except (SyntaxError, UnicodeError):
         return {
             "status": "FAILED",
-            "message": f"Python syntax validation failed: {exc}",
+            "message": "Python syntax validation failed. Check the file for syntax or encoding errors.",
             "worktree_path": str(worktree),
             "validation_report": {
                 "syntax_status": "FAILED",

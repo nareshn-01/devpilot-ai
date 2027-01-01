@@ -653,16 +653,18 @@ def approve_change(change_id):
             f"DevPilot: {change.get('change_summary', 'Approved code change')}"
         )
 
-    except GitCommandError as e:
+    except GitCommandError:
+        logger.exception("Git operation failed during change approval")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "Git operation failed while approving the change."
         }
 
-    except Exception as e:
+    except Exception:
+        logger.exception("Unexpected error during change approval")
         return {
             "status": "FAILED",
-            "error": str(e)
+            "error": "An unexpected error occurred while approving the change."
         }
 
     # Update proposal status

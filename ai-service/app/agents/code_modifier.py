@@ -122,12 +122,12 @@ def run_python_safety_checks(original_code: str, modified_code: str):
 
     try:
         original_tree = ast.parse(original_code)
-    except SyntaxError as error:
+    except SyntaxError:
         return {
             "passed": False,
             "checks": checks,
             "warnings": [
-                f"Original Python file has invalid syntax: {error}"
+                "Original Python file has invalid syntax."
             ]
         }
 
