@@ -1,9 +1,13 @@
 
 import json
 import httpx
+import logging
+
+logger = logging.getLogger(__name__)
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 MODEL_NAME = "qwen2.5-coder:1.5b"
+
 
 
 def analyze_task(title: str, description: str):
@@ -64,7 +68,8 @@ Do not include Markdown or explanations outside JSON.
 
         return ai_result
 
-    except (httpx.HTTPError, json.JSONDecodeError, KeyError, ValueError) as error:
+    except (httpx.HTTPError, json.JSONDecodeError, KeyError, ValueError):
+        logger.exception("Task analysis failed")
 
         return {
             "task_title": title,
@@ -72,5 +77,5 @@ Do not include Markdown or explanations outside JSON.
             "implementation_steps": [],
             "likely_files": [],
             "status": "FAILED",
-            "error": str(error)
+            "error": "Task analysis failed. Please try again."
         }
