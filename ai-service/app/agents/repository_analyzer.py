@@ -1,4 +1,5 @@
 ﻿
+import logging
 import os
 import re
 import tempfile
@@ -6,7 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from git import Repo
-
+logger = logging.getLogger(__name__)
 
 def analyze_repository(repo_url: str):
 
@@ -144,9 +145,11 @@ def analyze_repository(repo_url: str):
             "status": "ANALYZED"
         }
 
-    except Exception as error:
+    except Exception:
+        logger.exception("Repository analysis failed")
+
         return {
             "repository_name": repo_name,
             "status": "FAILED",
-            "error": str(error)
+            "error": "Repository analysis failed. Please check the repository URL and try again."
         }

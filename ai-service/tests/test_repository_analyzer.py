@@ -42,7 +42,10 @@ def test_accepts_valid_github_url_format(monkeypatch):
 
     assert result["repository_name"] == "project"
     assert result["status"] == "FAILED"
-    assert "Mock clone" in result["error"]
+    assert result["error"] == (
+        "Repository analysis failed. Please check the repository URL and try again."
+    )
+    assert "Mock clone" not in result["error"]
 
 
 
